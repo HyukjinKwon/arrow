@@ -23,6 +23,7 @@
 #include "arrow/array/array_base.h"
 #include "arrow/array/array_dict.h"
 #include "arrow/array/array_nested.h"
+#include "arrow/array/array_run_end.h"
 #include "arrow/array/data.h"
 #include "arrow/extension_type.h"
 #include "arrow/result.h"
@@ -360,6 +361,61 @@ TEST(TestArrayView, FixedSizeListAsFlat) {
   // CheckView(expected, arr);  // XXX currently fails
 
   // XXX With nulls (currently fails)
+}
+
+TEST(TestArrayView, FixedSizeListAsFlatInListView) {
+  // The list-view offsets and sizes count elements of the child, so the child
+  // can't be viewed with a different number of elements.
+  auto arr = ArrayFromJSON(list_view(fixed_size_list(int32(), 2)),
+                           "[[[0, 1], [2, 3], [4, 5]], [[6, 7]], null]");
+  CheckViewFails(arr, list_view(int32()));
+
+  arr = ArrayFromJSON(list_view(int32()), "[[0, 1, 2, 3], [4, 5], null]");
+  CheckViewFails(arr, list_view(fixed_size_list(int32(), 2)));
+}
+
+TEST(TestArrayView, FixedSizeListAsFlatInNestedTypes) {
+  // Parents refer to the elements of their children by position, so a nested
+  // fixed-size list can't be viewed as its values, nor the other way around.
+  auto fsl = fixed_size_list(int32(), 2);
+  auto check_fails_both_ways = [](const std::shared_ptr<Array>& with_fsl,
+                                  const std::shared_ptr<Array>& with_values) {
+    CheckViewFails(with_fsl, with_values->type());
+    CheckViewFails(with_values, with_fsl->type());
+  };
+
+  check_fails_both_ways(ArrayFromJSON(list(fsl), "[[[0, 1], [2, 3]], null]"),
+                        ArrayFromJSON(list(int32()), "[[0, 1, 2, 3], null]"));
+  check_fails_both_ways(ArrayFromJSON(large_list(fsl), "[[[0, 1], [2, 3]], null]"),
+                        ArrayFromJSON(large_list(int32()), "[[0, 1, 2, 3], null]"));
+  check_fails_both_ways(ArrayFromJSON(large_list_view(fsl), "[[[0, 1], [2, 3]], null]"),
+                        ArrayFromJSON(large_list_view(int32()), "[[0, 1, 2, 3], null]"));
+  check_fails_both_ways(
+      ArrayFromJSON(map(int8(), fsl), "[[[1, [0, 1]], [2, [2, 3]]], null]"),
+      ArrayFromJSON(map(int8(), int32()), "[[[1, 0], [2, 1]], null]"));
+  check_fails_both_ways(ArrayFromJSON(struct_({field("a", fsl)}), "[[[0, 1]], [[2, 3]]]"),
+                        ArrayFromJSON(struct_({field("a", int32())}), "[[0], [1]]"));
+  check_fails_both_ways(
+      ArrayFromJSON(dense_union({field("a", fsl)}, {0}), "[[0, [0, 1]], [0, [2, 3]]]"),
+      ArrayFromJSON(dense_union({field("a", int32())}, {0}), "[[0, 0], [0, 1]]"));
+  check_fails_both_ways(
+      ArrayFromJSON(fixed_size_list(fsl, 2), "[[[0, 1], [2, 3]], [[4, 5], [6, 7]]]"),
+      ArrayFromJSON(fixed_size_list(int32(), 4), "[[0, 1, 2, 3], [4, 5, 6, 7]]"));
+
+  auto run_ends = ArrayFromJSON(int32(), "[1, 3]");
+  ASSERT_OK_AND_ASSIGN(
+      auto ree_with_fsl,
+      RunEndEncodedArray::Make(3, run_ends, ArrayFromJSON(fsl, "[[0, 1], [2, 3]]")));
+  ASSERT_OK_AND_ASSIGN(
+      auto ree_with_values,
+      RunEndEncodedArray::Make(3, run_ends, ArrayFromJSON(int32(), "[0, 1]")));
+  ASSERT_OK(ree_with_fsl->ValidateFull());
+  ASSERT_OK(ree_with_values->ValidateFull());
+  check_fails_both_ways(ree_with_fsl, ree_with_values);
+
+  check_fails_both_ways(
+      DictArrayFromJSON(dictionary(int8(), fsl), "[0, 1, 1]", "[[0, 1], [2, 3]]"),
+      DictArrayFromJSON(dictionary(int8(), int32()), "[0, 1, 1]", "[0, 1]"));
 }
 
 TEST(TestArrayView, FixedSizeListAsFixedSizeBinary) {

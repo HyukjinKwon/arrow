@@ -36,6 +36,7 @@
 #include "arrow/util/binary_view_util.h"
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/dict_util_internal.h"
+#include "arrow/util/int_util_overflow.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/macros.h"
 #include "arrow/util/range.h"
@@ -825,16 +826,27 @@ struct ViewDataImpl {
       return InvalidView("Cannot get view as dictionary type");
     }
     const auto& dict_out_type = static_cast<const DictionaryType&>(out_type);
-    return internal::GetArrayView(in_data[in_layout_idx]->dictionary,
-                                  dict_out_type.value_type());
+    const auto& in_dictionary = in_data[in_layout_idx]->dictionary;
+    ARROW_ASSIGN_OR_RAISE(
+        auto dictionary_view,
+        internal::GetArrayView(in_dictionary, dict_out_type.value_type()));
+    // Indices refer to dictionary entries by position
+    if (dictionary_view->length != in_dictionary->length) {
+      return InvalidView("incompatible layouts");
+    }
+    return dictionary_view;
   }
 
   Status MakeDataView(const std::shared_ptr<Field>& out_field,
-                      std::shared_ptr<ArrayData>* out) {
+                      std::shared_ptr<ArrayData>* out, bool is_root) {
     const auto& out_type = out_field->type();
     const auto out_layout = out_type->layout();
 
     AdjustInputPointer();
+    // Length of the input array this array is viewed from
+    const int64_t in_length = input_exhausted ? 0 : in_data[in_layout_idx]->length;
+    // Whether this array takes any buffer from the input
+    bool uses_input_buffers = false;
     int64_t out_length = in_data_length;
     int64_t out_offset = 0;
     int64_t out_null_count;
@@ -862,6 +874,7 @@ struct ViewDataImpl {
       out_length = in_data_item->length;
       out_offset = in_data_item->offset;
       out_null_count = in_data_item->null_count;
+      uses_input_buffers = true;
       ++in_buffer_idx;
       AdjustInputPointer();
     } else {
@@ -906,6 +919,7 @@ struct ViewDataImpl {
       out_offset = in_data_item->offset;
       DCHECK_GT(in_data_item->buffers.size(), in_buffer_idx);
       out_buffers.push_back(in_data_item->buffers[in_buffer_idx]);
+      uses_input_buffers = true;
       ++in_buffer_idx;
 
       if (in_buffer_idx == in_layout.buffers.size()) {
@@ -922,6 +936,13 @@ struct ViewDataImpl {
       AdjustInputPointer();
     }
 
+    // Parents refer to the elements of their children by position (offsets,
+    // sizes, list size, run ends...), so a child array must keep the length
+    // of the input array it is viewed from.
+    if (!is_root && uses_input_buffers && out_length != in_length) {
+      return InvalidView("incompatible layouts");
+    }
+
     std::shared_ptr<ArrayData> out_data = ArrayData::Make(
         out_type, out_length, std::move(out_buffers), out_null_count, out_offset);
     out_data->dictionary = dictionary;
@@ -935,8 +956,19 @@ struct ViewDataImpl {
     // Process children recursively, depth-first
     for (const auto& child_field : type_for_children->fields()) {
       std::shared_ptr<ArrayData> child_data;
-      RETURN_NOT_OK(MakeDataView(child_field, &child_data));
+      RETURN_NOT_OK(MakeDataView(child_field, &child_data, /*is_root=*/false));
       out_data->child_data.push_back(std::move(child_data));
+    }
+    if (type_for_children->id() == Type::FIXED_SIZE_LIST) {
+      // Each fixed-size list slot needs list_size child elements
+      const int64_t list_size =
+          checked_cast<const FixedSizeListType&>(*type_for_children).list_size();
+      int64_t min_child_length = -1;
+      if (internal::MultiplyWithOverflow(out_data->offset + out_data->length, list_size,
+                                         &min_child_length) ||
+          out_data->child_data[0]->length < min_child_length) {
+        return InvalidView("incompatible layouts");
+      }
     }
     *out = std::move(out_data);
     return Status::OK();
@@ -959,7 +991,7 @@ Result<std::shared_ptr<ArrayData>> GetArrayView(
   std::shared_ptr<ArrayData> out_data;
   // Dummy field for output type
   auto out_field = field("", out_type);
-  RETURN_NOT_OK(impl.MakeDataView(out_field, &out_data));
+  RETURN_NOT_OK(impl.MakeDataView(out_field, &out_data, /*is_root=*/true));
   RETURN_NOT_OK(impl.CheckInputExhausted());
   return out_data;
 }
