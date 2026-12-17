@@ -193,6 +193,10 @@ class ARROW_GCS_EXPORT GcsFileSystem : public FileSystem {
   bool Equals(const FileSystem& other) const override;
   Result<std::string> PathFromUri(const std::string& uri_string) const override;
 
+  /// \cond FALSE
+  using FileSystem::Equals;
+  /// \endcond
+
   Result<FileInfo> GetFileInfo(const std::string& path) override;
   Result<FileInfoVector> GetFileInfo(const FileSelector& select) override;
 

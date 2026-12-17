@@ -25,6 +25,7 @@
 #include <gtest/gtest.h>
 
 #include "arrow/filesystem/filesystem.h"
+#include "arrow/filesystem/localfs.h"
 #include "arrow/filesystem/mockfs.h"
 #include "arrow/filesystem/path_util.h"
 #include "arrow/filesystem/test_util.h"
@@ -950,6 +951,33 @@ class TestSlowFSGeneric : public ::testing::Test, public GenericFileSystemTest {
 };
 
 GENERIC_FS_TEST_FUNCTIONS(TestSlowFSGeneric);
+
+////////////////////////////////////////////////////////////////////////////
+// FileSystem::Equals overloads
+
+TEST(FileSystem, EqualsSharedPtr) {
+  // Equals(const std::shared_ptr<FileSystem>&) is callable through a pointer
+  // to a subclass that overrides Equals(const FileSystem&).
+  auto local_fs = std::make_shared<LocalFileSystem>();
+  auto mmap_options = LocalFileSystemOptions::Defaults();
+  mmap_options.use_mmap = true;
+  ASSERT_TRUE(local_fs->Equals(std::make_shared<LocalFileSystem>()));
+  ASSERT_FALSE(local_fs->Equals(std::make_shared<LocalFileSystem>(mmap_options)));
+
+  auto mock_fs = std::make_shared<MockFileSystem>(TimePoint{});
+  ASSERT_TRUE(mock_fs->Equals(mock_fs));
+  ASSERT_FALSE(mock_fs->Equals(std::make_shared<MockFileSystem>(TimePoint{})));
+
+  auto subtree_fs = std::make_shared<SubTreeFileSystem>("sub/tree", mock_fs);
+  ASSERT_TRUE(
+      subtree_fs->Equals(std::make_shared<SubTreeFileSystem>("sub/tree", mock_fs)));
+  ASSERT_FALSE(
+      subtree_fs->Equals(std::make_shared<SubTreeFileSystem>("sub/other", mock_fs)));
+
+  auto slow_fs = std::make_shared<SlowFileSystem>(mock_fs, 0.001);
+  ASSERT_TRUE(slow_fs->Equals(slow_fs));
+  ASSERT_FALSE(slow_fs->Equals(std::make_shared<SlowFileSystem>(mock_fs, 0.001)));
+}
 
 }  // namespace internal
 }  // namespace fs

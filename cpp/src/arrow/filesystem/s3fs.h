@@ -335,6 +335,7 @@ class ARROW_S3_EXPORT S3FileSystem : public FileSystem {
   using FileSystem::CreateDir;
   using FileSystem::DeleteDirContents;
   using FileSystem::DeleteDirContentsAsync;
+  using FileSystem::Equals;
   using FileSystem::GetFileInfo;
   using FileSystem::OpenAppendStream;
   using FileSystem::OpenOutputStream;

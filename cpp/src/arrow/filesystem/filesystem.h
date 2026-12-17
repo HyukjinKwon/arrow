@@ -436,6 +436,7 @@ class ARROW_EXPORT SubTreeFileSystem : public FileSystem {
   /// \cond FALSE
   using FileSystem::CreateDir;
   using FileSystem::DeleteDirContents;
+  using FileSystem::Equals;
   using FileSystem::GetFileInfo;
   using FileSystem::OpenAppendStream;
   using FileSystem::OpenOutputStream;
@@ -514,6 +515,7 @@ class ARROW_EXPORT SlowFileSystem : public FileSystem {
   /// \cond FALSE
   using FileSystem::CreateDir;
   using FileSystem::DeleteDirContents;
+  using FileSystem::Equals;
   using FileSystem::GetFileInfo;
   using FileSystem::OpenAppendStream;
   using FileSystem::OpenOutputStream;

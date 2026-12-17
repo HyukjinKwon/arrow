@@ -274,6 +274,7 @@ class ARROW_AZURE_EXPORT AzureFileSystem : public FileSystem {
   /// \cond FALSE
   using FileSystem::CreateDir;
   using FileSystem::DeleteDirContents;
+  using FileSystem::Equals;
   using FileSystem::GetFileInfo;
   using FileSystem::OpenAppendStream;
   using FileSystem::OpenOutputStream;
